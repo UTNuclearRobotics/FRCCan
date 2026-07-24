@@ -1,40 +1,16 @@
 #include "frcCan.hpp"
 
-
-
 void FRCCan::loadMsg(uint64_t payload, CAN_message_t &msg) {
     float ratio = static_cast<float>(msg.len)/static_cast<float>(8);
-    memcpy(&msg.buf[0], &payload, static_cast<size_t>(ratio)*sizeof(uint64_t));
+    float size = ratio * static_cast<float>(sizeof(uint64_t));
+    std::memcpy(&msg.buf[0], &payload, static_cast<size_t>(size));
 }
 /* CAN_message --> int for processing*/
 uint64_t FRCCan::unloadMsg(const CAN_message_t &msg) {
     uint64_t fullMsg = 0;
-    memcpy(&fullMsg, msg.buf, sizeof(fullMsg));
+    std::memcpy(&fullMsg, msg.buf, sizeof(fullMsg));
     return fullMsg;
 };
-
-void FRCCan::msgIDPrint(FRCCan::MsgID id) {
-    Serial.print("msg.devID: ");
-    Serial.println(static_cast<uint32_t>(id.deviceID));
-    Serial.print(" | id.deviceType: ");
-    Serial.println(static_cast<uint32_t>(id.deviceType));
-    Serial.print(" | id.manufacturer: ");
-    Serial.println(static_cast<uint32_t>(id.manufacturer));
-    Serial.print(" | msg.apiClass: ");
-    Serial.println(static_cast<uint32_t>(id.apiClass));
-    Serial.print(" | msg.apiIndex: ");
-    Serial.println(static_cast<uint32_t>(id.apiIndex));
-    return;
-}
-
-void FRCCan::payloadPrint(const uint8_t* buf, uint8_t len) {
-    for (int i  = 0; i < len; i++) {
-        Serial.print("[");
-        Serial.print(buf[i]);
-        Serial.print("] ");
-    }
-    Serial.println();
-}
 
 uint32_t FRCCan::encodeMsgID(FRCCan::MsgID frameID) {
     ASSERT(frameID.apiClass < 64);
@@ -58,10 +34,32 @@ FRCCan::MsgID FRCCan::decodeMsgID(uint32_t id) {
     };
     return ret;
 }
+void FRCCan::msgIDPrint(FRCCan::MsgID id) {
+    Serial.print("msg.devID: ");
+    Serial.println(static_cast<uint32_t>(id.deviceID));
+    Serial.print(" | id.deviceType: ");
+    Serial.println(static_cast<uint32_t>(id.deviceType));
+    Serial.print(" | id.manufacturer: ");
+    Serial.println(static_cast<uint32_t>(id.manufacturer));
+    Serial.print(" | msg.apiClass: ");
+    Serial.println(static_cast<uint32_t>(id.apiClass));
+    Serial.print(" | msg.apiIndex: ");
+    Serial.println(static_cast<uint32_t>(id.apiIndex));
+    return;
+}
 
-const APIEntry* FRCCan::CanManager::apiLookup(MsgID id) {
-    ASSERT(id.apiClass < MAX_CLASSES);
-    ASSERT(id.apiIndex < MAX_INDEXES);
+void FRCCan::payloadPrint(const uint8_t* buf, uint8_t len) {
+    for (int i  = 0; i < len; i++) {
+        Serial.print("[");
+        Serial.print(buf[i]);
+        Serial.print("] ");
+    }
+    Serial.println();
+}
+
+const FRCCan::APIEntry* FRCCan::CanManager::apiLookup(MsgID id) {
+    ASSERT(id.apiClass < kMaxApiClasses);
+    ASSERT(id.apiIndex < kMaxApiIndexes);
     for (const auto& table : tables) {
         if (id.deviceType == table.deviceType && id.manufacturer == table.manufacturer) {
             return table.lookup(id.apiClass, id.apiIndex);
@@ -76,8 +74,7 @@ void FRCCan::CanManager::registerDeviceProtocol(const DeviceProtocol& prot) {
     tables.push_back(table);
 }
 
-void FRC::CanManager::registerBundle(const DeviceProtocol* protocols, size_t count)
-{
+void FRCCan::CanManager::registerBundle(const DeviceProtocol* protocols, size_t count) {
     for(size_t i = 0; i < count; i++)
         registerDeviceProtocol(protocols[i]);
 }
@@ -85,10 +82,10 @@ void FRC::CanManager::registerBundle(const DeviceProtocol* protocols, size_t cou
 
 bool FRCCan::CanManager::receive(FRCCan::MsgID id, CAN_message_t &msg) {
     // Instant O(1) pointer jump. Zero searching, zero hashing.
-    if (id.apiClass < MAX_CLASSES && id.apiIndex < MAX_INDEXES) {
+    if (id.apiClass < kMaxApiClasses && id.apiIndex < kMaxApiIndexes) {
         const APIEntry* entry = apiLookup(id);
         if (entry) {
-            ASSERT(entry.direction == RX);
+            ASSERT(entry.direction == MsgHandlerType::RX);
             entry->fn(id, msg, nullptr);
             return true;
         }
@@ -147,10 +144,11 @@ bool FRCCan::CanManager::universalHeartbeat(bool enabled) {
 bool FRCCan::CanManager::send(MsgID id, const void* context) {
     const APIEntry* entry = apiLookup(id);
     if (entry) {
-        if(entry.direction != HandlerType::TX)
+        if(entry.direction != MsgHandlerType::TX)
             return false;
         CAN_message_t newMsg{};
         newMsg.flags.extended = true;
+        newMsg.id = encodeMsgID(id);
         entry->fn(id, newMsg, context);
         bool success = _can.write(newMsg);
         ASSERT(success);
