@@ -31,14 +31,14 @@
 #else
   #define ASSERT(expr)
 #endif
-/**
- * @brief Constants
- */
-static constexpr uint8_t kMaxApiClasses = 64;
-static constexpr uint8_t kMaxApiIndexes = 16;
-inline constexpr uint32_t UNIVERSAL_HEARTBEAT_ID = 0x01011840;
 
 namespace FRCCan {
+    /**
+     * @brief Constants
+     */
+    static constexpr uint8_t kMaxApiClasses = 64;
+    static constexpr uint8_t kMaxApiIndexes = 16;
+    inline constexpr uint32_t UNIVERSAL_HEARTBEAT_ID = 0x01011840;
     /**
     * @brief Device types available for FRCCan
     */
@@ -120,41 +120,42 @@ namespace FRCCan {
 
     /**
      * @brief Function type that executes object updates or encodes data into CAN_message_t payloads.
+     * @param id        decoded MsgID struct of the outgoing or incoming message
+     * @param msg       address of the original received CAN message
+     * @param context   struct of user-defined type. Should correspond to info that device needed to construct payload
      */
     using MsgHandler = void (*)(MsgID id, CAN_message_t& msg, const void* context);
 
-    /**
-     * @brief Functions for copying data:
-     * uint8_t [8] --> uint64_t     for easier decoding
-     * uint64_t    --> uint8_t[8]   post-encoding to send messages
-     */
-    uint64_t unloadMsg(const CAN_message_t &msg);
-    void loadMsg(uint64_t payload, CAN_message_t &msg);
-
-    /**
-     * @brief Turning MsgID structs into uint32_t and vice versa
-     */
+    /// Pack a CAN payload into a 64-bit integer.
+    template <typename T>
+    static T unpack(const uint8_t* b, int offset = 0);
+    /// Unpack a 64-bit integer into a CAN payload.
+    template <typename T>
+    uint8_t* pack(T payload, int offset = 0);
+    
     MsgID decodeMsgID(uint32_t id);
     uint32_t encodeMsgID(MsgID frameID);
 
     /**
      * @brief Printing functions
-     * void msgIDPrint(MsgID id)                              >> neatly prints decoded MsgIDs
-     * void payloadPrint(const uint8_t* payload, uint8_t len) >> prints raw payloads
      */
+    /// Print a decoded CAN identifier.
     void msgIDPrint(MsgID id);
+    /// Print a raw payload.
     void payloadPrint(const uint8_t* payload, uint8_t len);
     
     /**
-     * @brief User-facing protocol input structure
+     * User-facing protocol input structure
      * User must input a DeviceProtocol to the CanManager - a list of functions that will be executed upon a given apiClass and apiIndex
      */
+    /// @brief One single message handler
     struct APIEntry {
         uint8_t apiClass;
         uint8_t apiIndex;
         MsgHandlerType direction;
         MsgHandler fn = nullptr;
     };
+    /// @brief Collection of handlers implemented by one device type
     struct DeviceProtocol {
         DeviceType deviceType;
         Manufacturer manufacturer;
@@ -162,6 +163,9 @@ namespace FRCCan {
         size_t count;
     };
 
+    // -----------------------------------------------------------------------------
+    // Internal implementation
+    // -----------------------------------------------------------------------------
     /**
      * @brief Internal lookup table. User can ignore
      * APIEntry objects referenced by a DispatchTable must outlive the CanManager that registers them.
@@ -208,16 +212,51 @@ namespace FRCCan {
         public:
             explicit CanManager(FlexCAN_T4<CAN3, RX_SIZE_256, TX_SIZE_16>& canBus) : _can(canBus) {}
             ~CanManager() = default;
-            /* Take in a list of lists*/
+
+            /**
+             * @brief Add a device protocol to the can manager so it knows how to handle messages from said device
+             * @param prot Collection of handlers implemented by one device type. Should have longer lifespan than CANManager
+             */
             void registerDeviceProtocol(const DeviceProtocol& prot);
+
+            /**
+             * @brief Add multiple device protocols to the can managers at once
+             * @param protocols List of addresses of DeviceProtocols. Should have longer lifespan than CANManager
+             * @param count     Should be the size of the list of DeviceProtocol addresses
+             */
             void registerBundle(const DeviceProtocol* protocols, size_t count);
 
+            /**
+             * @brief Upon message reception, executes relevant API function from device protocols to decode
+             * @param id      Arbitration ID of CAN message to easily pick API function
+             * @param msg     Address of the CAN message
+             */
             bool receive(MsgID id, CAN_message_t &msg);
             
+            /**
+             * @brief Callback function executed when messages have been received in Teensy mailbox. Use when setting up FlexCan object
+             */
             void canSniff(const CAN_message_t &msg);
 
+            /**
+             * @brief Constructs message payload and writes to CAN bus
+             * @param id      Uses ID to look up API function that will construct the proper payload
+             * @param context User-defined struct of inputs that will be encoded into payload
+             */
             bool send(MsgID id, const void* context);
+
+            /**
+             * @brief Constructs FRC-defined broadcast messages received by all devices on CANbus. Some signals are deprecated on certain devices
+             * Don't rely on broadcastMsgs to send signals such as heartbeat
+             * @param id      Uses ID to look up API function that will construct the proper payload
+             * @param context User-defined struct of inputs that will be encoded into payload
+             */
             bool broadcastMsg(BroadcastMsg signal);
+
+            /**
+             * @brief Heartbeat timing logic that acts as NI RoboRIO robot controller sending to FRC CAN-universe devices.
+             * @param enabled
+             */
             bool universalHeartbeat(bool enabled);
 
     };

@@ -1,16 +1,16 @@
 #include "frcCan.hpp"
 
-void FRCCan::loadMsg(uint64_t payload, CAN_message_t &msg) {
-    float ratio = static_cast<float>(msg.len)/static_cast<float>(8);
-    float size = ratio * static_cast<float>(sizeof(uint64_t));
-    std::memcpy(&msg.buf[0], &payload, static_cast<size_t>(size));
+template <typename T>
+static T FRCCan::unpack(const uint8_t* b, int offset = 0)
+{
+  T v;
+  std::memcpy(&v, b + offset, sizeof(T));
+  return v;
 }
-/* CAN_message --> int for processing*/
-uint64_t FRCCan::unloadMsg(const CAN_message_t &msg) {
-    uint64_t fullMsg = 0;
-    std::memcpy(&fullMsg, msg.buf, sizeof(fullMsg));
-    return fullMsg;
-};
+template <typename T>
+uint8_t* FRCCan::pack(T payload, int offset = 0) {
+    std::memcpy(&msg.buf[offset], &payload, sizeof(T));
+}
 
 uint32_t FRCCan::encodeMsgID(FRCCan::MsgID frameID) {
     ASSERT(frameID.apiClass < 64);
